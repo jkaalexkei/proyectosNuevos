@@ -1,0 +1,721 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CMDB & Control de Inventario de Servidores</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    :root {
+      --bg-body: #f1f5f9;
+      --sidebar-bg: #0f172a;
+      --accent: #2563eb;
+      --card-border: #e2e8f0;
+    }
+    body { background-color: var(--bg-body); font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; color: #1e293b; }
+    .topbar { background: var(--sidebar-bg); color: #fff; border-bottom: 1px solid #1e293b; }
+    .kpi-card { background: #fff; border: 1px solid var(--card-border); border-radius: 12px; padding: 1.15rem; box-shadow: 0 1px 3px rgba(0,0,0,.04); transition: transform .15s; }
+    .kpi-card:hover { transform: translateY(-2px); }
+    .kpi-label { font-size: .78rem; text-transform: uppercase; letter-spacing: .04em; color: #64748b; font-weight: 600; }
+    .kpi-val { font-size: 1.75rem; font-weight: 700; color: #0f172a; }
+    .panel { background: #fff; border: 1px solid var(--card-border); border-radius: 12px; padding: 1.25rem; box-shadow: 0 1px 3px rgba(0,0,0,.04); }
+    .nav-pills .nav-link { color: #475569; font-weight: 600; border-radius: 8px; padding: .55rem 1rem; }
+    .nav-pills .nav-link.active { background-color: var(--accent); color: #fff; }
+    .table thead th { background-color: #f8fafc; color: #334155; font-size: .76rem; text-transform: uppercase; letter-spacing: .03em; white-space: nowrap; position: sticky; top: 0; z-index: 2; }
+    .table tbody td { font-size: .84rem; vertical-align: middle; white-space: nowrap; }
+    .table tbody tr { cursor: pointer; }
+    .table-wrapper { max-height: 560px; overflow: auto; border: 1px solid var(--card-border); border-radius: 8px; }
+    .badge-estado { font-size: .73rem; padding: .35em .65em; border-radius: 999px; }
+    .badge-naranja { background-color: #ffedd5; color: #c2410c; border: 1px solid #fdba74; }
+    .chart-box { position: relative; height: 270px; }
+  </style>
+</head>
+<body>
+
+  <!-- Barra superior -->
+  <nav class="topbar py-3 px-4 mb-4">
+    <div class="container-fluid d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <div class="d-flex align-items-center gap-2">
+        <i class="bi bi-hdd-rack-fill fs-4 text-primary"></i>
+        <div>
+          <h5 class="mb-0 fw-bold">Inventario de Infraestructura & Servidores</h5>
+          <small class="text-secondary">Sincronizado directamente con <code>inventario.json</code></small>
+        </div>
+      </div>
+      <div class="d-flex flex-wrap gap-2">
+        <a href="{{ url_for('consultas_masivas') }}" class="btn btn-outline-light btn-sm fw-semibold">
+          <i class="bi bi-list-check me-1"></i> Consulta Masiva
+        </a>
+        <button type="button" class="btn btn-primary btn-sm fw-semibold" onclick="abrirModalCrear()">
+          <i class="bi bi-plus-lg me-1"></i> Nuevo Servidor
+        </button>
+        <a href="{{ url_for('exportar_datos', formato='excel', **filtros) }}" class="btn btn-success btn-sm">
+          <i class="bi bi-file-earmark-excel me-1"></i> Excel
+        </a>
+        <a href="{{ url_for('exportar_datos', formato='pdf', **filtros) }}" class="btn btn-danger btn-sm">
+          <i class="bi bi-file-earmark-pdf me-1"></i> PDF
+        </a>
+        <a href="{{ url_for('exportar_datos', formato='json', **filtros) }}" class="btn btn-warning btn-sm fw-semibold">
+          <i class="bi bi-filetype-json me-1"></i> JSON
+        </a>
+      </div>
+    </div>
+  </nav>
+
+  <div class="container-fluid px-4 pb-5">
+
+    <!-- Mensajes de alerta -->
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}
+        {% for category, msg in messages %}
+          <div class="alert alert-{{ category }} alert-dismissible fade show" role="alert">
+            {{ msg }}
+            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+          </div>
+        {% endfor %}
+      {% endif %}
+    {% endwith %}
+
+    <!-- KPIs principales -->
+    <div class="row g-3 mb-4">
+      <div class="col-6 col-lg-3">
+        <div class="kpi-card">
+          <div class="kpi-label">Servidores (Vista / Total)</div>
+          <div class="kpi-val">{{ total_servidores }} <span class="fs-6 text-muted fw-normal">/ {{ total_global }}</span></div>
+        </div>
+      </div>
+      <div class="col-6 col-lg-3">
+        <div class="kpi-card">
+          <div class="kpi-label">Operativos / Activos</div>
+          <div class="kpi-val text-success">{{ activos }}</div>
+        </div>
+      </div>
+      <div class="col-6 col-lg-3">
+        <div class="kpi-card">
+          <div class="kpi-label">Con Monitoreo</div>
+          <div class="kpi-val text-primary">{{ monitoreados }} <span class="fs-6 text-muted">({{ pct_monitoreo }}%)</span></div>
+        </div>
+      </div>
+      <div class="col-6 col-lg-3">
+        <div class="kpi-card">
+          <div class="kpi-label">Datacenters Activos</div>
+          <div class="kpi-val">{{ stats.datacenter.labels|length }}</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Sección de Consulta y Filtros Globales -->
+    <div class="panel mb-4">
+      <div class="d-flex justify-content-between align-items-center mb-3">
+        <h6 class="mb-0 fw-bold"><i class="bi bi-funnel me-1 text-primary"></i> Consulta y Filtros Avanzados</h6>
+        <small class="text-muted">Filtrado dinámico en tiempo real · Varios términos separados por coma (ej: SRV01, SRV02)</small>
+      </div>
+      <form id="formFiltros" method="GET" action="{{ url_for('dashboard') }}" class="row g-2">
+        <div class="col-md-3">
+          <input type="text" id="busquedaDinamica" name="q" value="{{ filtros.get('q', '') }}" class="form-control form-control-sm"
+                 placeholder="Buscar servidor, IP, serial, responsable...">
+        </div>
+        <div class="col-md-2">
+          <select id="filtroAmbiente" name="ambiente" class="form-select form-select-sm">
+            <option value="">Ambiente (Todos)</option>
+            {% for item in opciones.ambientes %}
+              <option value="{{ item }}" {% if filtros.get('ambiente') == item %}selected{% endif %}>{{ item }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-2">
+          <select id="filtroDatacenter" name="datacenter" class="form-select form-select-sm">
+            <option value="">Datacenter (Todos)</option>
+            {% for item in opciones.datacenters %}
+              <option value="{{ item }}" {% if filtros.get('datacenter') == item %}selected{% endif %}>{{ item }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-2">
+          <select id="filtroEstado" name="estado" class="form-select form-select-sm">
+            <option value="">Estado (Todos)</option>
+            {% for item in opciones.estados %}
+              <option value="{{ item }}" {% if filtros.get('estado') == item %}selected{% endif %}>{{ item }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-3">
+          <select id="filtroSO" name="so" class="form-select form-select-sm">
+            <option value="">Sistema Operativo (Todos)</option>
+            {% for item in opciones.sos %}
+              <option value="{{ item }}" {% if filtros.get('so') == item %}selected{% endif %}>{{ item }}</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="col-md-2">
+          <select id="filtroMonitoreado" name="monitoreado" class="form-select form-select-sm">
+            <option value="">Monitoreado (Todos)</option>
+            {% for item in opciones.monitoreados %}
+              <option value="{{ item }}" {% if filtros.get('monitoreado') == item %}selected{% endif %}>{{ item }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-2">
+          <select id="filtroCampoFecha" name="campo_fecha" class="form-select form-select-sm">
+            <option value="Creado" {% if filtros.get('campo_fecha', 'Creado') == 'Creado' %}selected{% endif %}>Fecha: Creado</option>
+            <option value="Modificado" {% if filtros.get('campo_fecha') == 'Modificado' %}selected{% endif %}>Fecha: Modificado</option>
+          </select>
+        </div>
+        <div class="col-md-2">
+          <input id="filtroFechaDesde" type="date" name="fecha_desde" value="{{ filtros.get('fecha_desde', '') }}" class="form-control form-control-sm" title="Desde">
+        </div>
+        <div class="col-md-2">
+          <input id="filtroFechaHasta" type="date" name="fecha_hasta" value="{{ filtros.get('fecha_hasta', '') }}" class="form-control form-control-sm" title="Hasta">
+        </div>
+        <div class="col-md-4 d-flex gap-2">
+          <button type="submit" class="btn btn-primary btn-sm flex-grow-1 fw-semibold">
+            <i class="bi bi-search me-1"></i> Consultar
+          </button>
+          <a href="{{ url_for('dashboard') }}" class="btn btn-outline-secondary btn-sm">Limpiar</a>
+        </div>
+      </form>
+    </div>
+
+    <!-- Navegación por secciones -->
+    <ul class="nav nav-pills mb-3 gap-2" id="dashboardTabs" role="tablist">
+      <li class="nav-item">
+        <button class="nav-link active" data-bs-toggle="pill" data-bs-target="#tab-detalle" type="button">
+          <i class="bi bi-table me-1"></i> Detalle del Inventario
+        </button>
+      </li>
+      <li class="nav-item">
+        <button class="nav-link" data-bs-toggle="pill" data-bs-target="#tab-evolucion" type="button">
+          <i class="bi bi-graph-up-arrow me-1"></i> Evolución & Gráficos Clave
+        </button>
+      </li>
+      <li class="nav-item">
+        <button class="nav-link" data-bs-toggle="pill" data-bs-target="#tab-estadisticas" type="button">
+          <i class="bi bi-bar-chart-steps me-1"></i> Estadísticas por Columnas
+        </button>
+      </li>
+      <li class="nav-item">
+        <button class="nav-link" data-bs-toggle="pill" data-bs-target="#tab-io" type="button">
+          <i class="bi bi-arrow-left-right me-1"></i> Importar / Exportar & JSON
+        </button>
+      </li>
+    </ul>
+
+    <div class="tab-content">
+
+      <!-- 1. DETALLE DEL INVENTARIO -->
+      <div class="tab-pane fade show active" id="tab-detalle">
+        <div class="panel">
+          <div class="d-flex justify-content-between align-items-center mb-2">
+            <h6 class="fw-bold mb-0">Listado de Servidores (<span id="contadorFilas">{{ registros|length }}</span>)</h6>
+            <small class="text-muted">Doble clic en una fila para ver la ficha y exportar a PDF o Excel</small>
+          </div>
+          <div class="table-wrapper">
+            <table class="table table-hover mb-0">
+              <thead>
+                <tr>
+                  <th>Acciones</th>
+                  {% for col in columnas %}
+                    <th>{{ col }}</th>
+                  {% endfor %}
+                </tr>
+              </thead>
+              <tbody>
+                {% for row in registros %}
+                <tr data-row='{{ row | tojson }}' ondblclick="verDetalleDesdeFila(this)">
+                  <td>
+                    <div class="btn-group btn-group-sm">
+                      <button type="button" class="btn btn-outline-secondary" title="Ver ficha y exportar"
+                              onclick="verDetalleDesdeFila(this.closest('tr'))">
+                        <i class="bi bi-eye"></i>
+                      </button>
+                      <button type="button" class="btn btn-outline-primary" title="Editar en JSON"
+                              onclick='abrirModalEditar({{ row | tojson }})'>
+                        <i class="bi bi-pencil"></i>
+                      </button>
+                      <form method="POST" action="{{ url_for('eliminar_registro', num_id=row['N°']) }}"
+                            onsubmit="return confirm('¿Eliminar el servidor {{ row['SERVIDOR'] }} del JSON?');" style="display:inline;">
+                        <button type="submit" class="btn btn-outline-danger" title="Eliminar">
+                          <i class="bi bi-trash"></i>
+                        </button>
+                      </form>
+                    </div>
+                  </td>
+                  {% for col in columnas %}
+                    <td data-col="{{ col }}">
+                      {% if col == 'ESTADO' %}
+                        {% set est = row[col]|upper %}
+                        {% if 'TEMPORAL' in est %}
+                          <span class="badge badge-naranja badge-estado">{{ row[col] }}</span>
+                        {% elif 'APAGADO' in est %}
+                          <span class="badge bg-danger-subtle text-danger border border-danger-subtle badge-estado">{{ row[col] }}</span>
+                        {% elif 'ACTIVO' in est %}
+                          <span class="badge bg-success-subtle text-success border border-success-subtle badge-estado">{{ row[col] }}</span>
+                        {% else %}
+                          <span class="badge bg-secondary-subtle text-secondary badge-estado">{{ row[col] }}</span>
+                        {% endif %}
+                      {% elif col == 'SERVIDOR' %}
+                        <strong>{{ row[col] }}</strong>
+                      {% else %}
+                        {{ row[col] }}
+                      {% endif %}
+                    </td>
+                  {% endfor %}
+                </tr>
+                {% else %}
+                <tr>
+                  <td colspan="{{ columnas|length + 1 }}" class="text-center py-4 text-muted">
+                    No se encontraron registros con los filtros actuales.
+                  </td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- 2. EVOLUCIÓN DEL INVENTARIO Y GRÁFICOS RELEVANTES -->
+      <div class="tab-pane fade" id="tab-evolucion">
+        <div class="row g-3">
+          <div class="col-lg-12">
+            <div class="panel">
+              <h6 class="fw-bold mb-3">Evolución Mensual del Inventario (Altas vs. Crecimiento Acumulado)</h6>
+              <div class="chart-box">
+                <canvas id="chartEvolucion"></canvas>
+              </div>
+            </div>
+          </div>
+          <div class="col-md-6">
+            <div class="panel">
+              <h6 class="fw-bold mb-3">Distribución por Ambiente</h6>
+              <div class="chart-box">
+                <canvas id="chartAmbiente"></canvas>
+              </div>
+            </div>
+          </div>
+          <div class="col-md-6">
+            <div class="panel">
+              <h6 class="fw-bold mb-3">Servidores por Datacenter</h6>
+              <div class="chart-box">
+                <canvas id="chartDatacenter"></canvas>
+              </div>
+            </div>
+          </div>
+          <div class="col-md-6">
+            <div class="panel">
+              <h6 class="fw-bold mb-3">Top Sistemas Operativos</h6>
+              <div class="chart-box">
+                <canvas id="chartSO"></canvas>
+              </div>
+            </div>
+          </div>
+          <div class="col-md-6">
+            <div class="panel">
+              <h6 class="fw-bold mb-3">Estado Operativo y Monitoreo</h6>
+              <div class="chart-box">
+                <canvas id="chartEstado"></canvas>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 3. ESTADÍSTICAS POR COLUMNAS -->
+      <div class="tab-pane fade" id="tab-estadisticas">
+        <div class="row g-3">
+          {% set bloques = [
+            ('AMBIENTE', stats.ambiente),
+            ('DATACENTER', stats.datacenter),
+            ('ESTADO', stats.estado),
+            ('SISTEMA OPERATIVO', stats.so),
+            ('TIPO DE SERVIDOR', stats.tipo),
+            ('TIPO SISTEMA OPERATIVO', stats.tipo_so),
+            ('GERENCIA', stats.gerencia),
+            ('PROVEEDOR', stats.proveedor),
+            ('MONITOREADO', stats.monitoreado)
+          ] %}
+          {% for titulo, data in bloques %}
+          <div class="col-md-4">
+            <div class="panel h-100">
+              <h6 class="fw-bold border-bottom pb-2 mb-3">{{ titulo }}</h6>
+              <table class="table table-sm mb-0">
+                <thead>
+                  <tr>
+                    <th>Valor</th>
+                    <th class="text-end">Cantidad</th>
+                    <th class="text-end">%</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for i in range(data['labels']|length) %}
+                  <tr>
+                    <td>{{ data['labels'][i] }}</td>
+                    <td class="text-end fw-semibold">{{ data['values'][i] }}</td>
+                    <td class="text-end text-muted">
+                      {{ "%.1f"|format((data['values'][i] / total_servidores * 100) if total_servidores > 0 else 0) }}%
+                    </td>
+                  </tr>
+                  {% else %}
+                  <tr><td colspan="3" class="text-muted">Sin datos</td></tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+
+      <!-- 4. IMPORTAR / EXPORTAR SEGÚN FECHAS Y JSON -->
+      <div class="tab-pane fade" id="tab-io">
+        <div class="row g-3">
+          <div class="col-md-6">
+            <div class="panel h-100">
+              <h6 class="fw-bold mb-2"><i class="bi bi-cloud-upload me-1 text-primary"></i> Importar desde Excel (.xlsx) a JSON</h6>
+              <p class="text-muted small">Sube un archivo Excel con las mismas columnas para anexar registros nuevos o reemplazar el JSON actual.</p>
+              <form method="POST" action="{{ url_for('importar_excel') }}" enctype="multipart/form-data">
+                <div class="mb-3">
+                  <input type="file" name="archivo_excel" accept=".xlsx,.xls" class="form-control" required>
+                </div>
+                <div class="mb-3">
+                  <select name="accion_importar" class="form-select">
+                    <option value="anexar">Anexar registros al inventario JSON existente</option>
+                    <option value="reemplazar">Reemplazar todo el inventario JSON actual</option>
+                  </select>
+                </div>
+                <button type="submit" class="btn btn-primary fw-semibold">
+                  <i class="bi bi-upload me-1"></i> Procesar Importación
+                </button>
+              </form>
+            </div>
+          </div>
+
+          <div class="col-md-6">
+            <div class="panel h-100">
+              <h6 class="fw-bold mb-2"><i class="bi bi-download me-1 text-success"></i> Exportar Registros Filtrados / por Fechas</h6>
+              <p class="text-muted small">
+                Actualmente se exportarán <strong>{{ total_servidores }}</strong> registros según los filtros y fechas seleccionados en el panel superior.
+              </p>
+              <div class="d-grid gap-2">
+                <a href="{{ url_for('exportar_datos', formato='excel', **filtros) }}" class="btn btn-success">
+                  <i class="bi bi-file-earmark-excel me-2"></i> Descargar en Excel (.xlsx)
+                </a>
+                <a href="{{ url_for('exportar_datos', formato='pdf', **filtros) }}" class="btn btn-danger">
+                  <i class="bi bi-file-earmark-pdf me-2"></i> Descargar Reporte en PDF (.pdf)
+                </a>
+                <a href="{{ url_for('exportar_datos', formato='json', **filtros) }}" class="btn btn-dark">
+                  <i class="bi bi-braces me-2"></i> Exportar Estructura a JSON (.json) para Migración
+                </a>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- MODAL CREAR / EDITAR SERVIDOR -->
+  <div class="modal fade" id="modalFormulario" tabindex="-1">
+    <div class="modal-dialog modal-xl modal-dialog-scrollable">
+      <form method="POST" action="{{ url_for('guardar_registro') }}" class="modal-content">
+        <div class="modal-header bg-dark text-white">
+          <h5 class="modal-title" id="modalTitulo">Nuevo Servidor</h5>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body">
+          <input type="hidden" name="modo" id="campoModo" value="crear">
+          <div class="row g-3">
+            {% for col in columnas %}
+              <div class="col-md-4">
+                <label class="form-label small fw-bold mb-1">{{ col }}</label>
+                <input type="text" class="form-control form-control-sm" name="{{ col }}" id="input_{{ loop.index0 }}"
+                       {% if col == 'N°' %}readonly placeholder="Automático"{% endif %}>
+              </div>
+            {% endfor %}
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
+          <button type="submit" class="btn btn-primary fw-semibold">
+            <i class="bi bi-save me-1"></i> Guardar en JSON
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL FICHA DE SERVIDOR + EXPORTAR PDF / EXCEL -->
+  <div class="modal fade" id="modalDetalle" tabindex="-1">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+      <div class="modal-content">
+        <div class="modal-header bg-dark text-white">
+          <h5 class="modal-title fw-bold" id="detalleTitulo">Ficha del Servidor</h5>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body">
+          <table class="table table-bordered table-sm mb-0" id="tablaDetalleBody"></table>
+        </div>
+        <div class="modal-footer justify-content-between">
+          <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cerrar</button>
+          <div class="d-flex gap-2">
+            <a id="btnFichaExcel" href="#" class="btn btn-success btn-sm fw-semibold">
+              <i class="bi bi-file-earmark-excel me-1"></i> Exportar Ficha Excel
+            </a>
+            <a id="btnFichaPdf" href="#" class="btn btn-danger btn-sm fw-semibold">
+              <i class="bi bi-file-earmark-pdf me-1"></i> Exportar Ficha PDF
+            </a>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+  <script>
+    const COLUMNAS = {{ columnas | tojson }};
+    const STATS = {{ stats | tojson }};
+    const EVOLUCION = {{ evolucion | tojson }};
+    const REGISTROS_DATA = {{ registros | tojson }};
+
+    const INDICE_POR_N = {};
+    REGISTROS_DATA.forEach(r => {
+      INDICE_POR_N[String(r['N°'] ?? '').trim()] = r;
+    });
+
+    const modalForm = new bootstrap.Modal(document.getElementById('modalFormulario'));
+    const modalDet = new bootstrap.Modal(document.getElementById('modalDetalle'));
+
+    function abrirModalCrear() {
+      document.getElementById('modalTitulo').innerText = 'Registrar Nuevo Servidor';
+      document.getElementById('campoModo').value = 'crear';
+      COLUMNAS.forEach((_, idx) => {
+        document.getElementById('input_' + idx).value = '';
+      });
+      modalForm.show();
+    }
+
+    function abrirModalEditar(row) {
+      document.getElementById('modalTitulo').innerText = 'Editar Servidor: ' + (row['SERVIDOR'] || '');
+      document.getElementById('campoModo').value = 'editar';
+      COLUMNAS.forEach((col, idx) => {
+        document.getElementById('input_' + idx).value = row[col] || '';
+      });
+      modalForm.show();
+    }
+
+    function verDetalleDesdeFila(tr) {
+      if (!tr) return;
+      const rawAttr = tr.getAttribute('data-row');
+      let row = {};
+      try {
+        row = JSON.parse(rawAttr);
+      } catch (e) {
+        const nVal = tr.querySelector('td[data-col="N°"]')?.textContent.trim() || '';
+        row = INDICE_POR_N[nVal] || {};
+      }
+      verDetalle(row);
+    }
+
+    function verDetalle(row) {
+      const tituloSrv = (row['SERVIDOR'] ?? '').toString().trim() || 'Servidor';
+      document.getElementById('detalleTitulo').innerText = 'Ficha Técnica: ' + tituloSrv;
+
+      const tabla = document.getElementById('tablaDetalleBody');
+      tabla.innerHTML = COLUMNAS.map(col => {
+        const valRaw = row[col];
+        const valorTexto = (valRaw === null || valRaw === undefined) ? '' : String(valRaw);
+        return `
+          <tr>
+            <th class="bg-light" style="width: 38%;">${col}</th>
+            <td>${valorTexto}</td>
+          </tr>
+        `;
+      }).join('');
+
+      const numId = encodeURIComponent(String(row['N°'] ?? '').trim());
+      document.getElementById('btnFichaExcel').href = `/exportar-ficha/${numId}/excel`;
+      document.getElementById('btnFichaPdf').href = `/exportar-ficha/${numId}/pdf`;
+
+      modalDet.show();
+    }
+
+    function parsearFechaJS(strFecha) {
+      if (!strFecha) return null;
+      const limpio = String(strFecha).trim();
+      if (!limpio) return null;
+
+      const isoMatch = limpio.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+      if (isoMatch) {
+        return new Date(Number(isoMatch[1]), Number(isoMatch[2]) - 1, Number(isoMatch[3]));
+      }
+      const latMatch = limpio.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
+      if (latMatch) {
+        return new Date(Number(latMatch[3]), Number(latMatch[2]) - 1, Number(latMatch[1]));
+      }
+      const d = new Date(limpio);
+      return isNaN(d.getTime()) ? null : new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    }
+
+    function actualizarEnlacesExportacion() {
+      const params = new URLSearchParams();
+      const campos = {
+        q: document.getElementById('busquedaDinamica')?.value.trim() || '',
+        ambiente: document.getElementById('filtroAmbiente')?.value || '',
+        datacenter: document.getElementById('filtroDatacenter')?.value || '',
+        estado: document.getElementById('filtroEstado')?.value || '',
+        so: document.getElementById('filtroSO')?.value || '',
+        monitoreado: document.getElementById('filtroMonitoreado')?.value || '',
+        campo_fecha: document.getElementById('filtroCampoFecha')?.value || 'Creado',
+        fecha_desde: document.getElementById('filtroFechaDesde')?.value || '',
+        fecha_hasta: document.getElementById('filtroFechaHasta')?.value || '',
+      };
+
+      Object.entries(campos).forEach(([k, v]) => {
+        if (v) params.set(k, v);
+      });
+
+      const queryStr = params.toString() ? '?' + params.toString() : '';
+      document.querySelectorAll('a[href*="/exportar/"]').forEach(link => {
+        const baseHref = link.getAttribute('href').split('?')[0];
+        link.setAttribute('href', baseHref + queryStr);
+      });
+    }
+
+    function aplicarFiltrosDinamicos() {
+      const qVal = document.getElementById('busquedaDinamica')?.value || '';
+      const terminos = qVal
+        .split(/[,;]+/)
+        .map(t => t.trim().toLowerCase())
+        .filter(Boolean);
+
+      const amb = (document.getElementById('filtroAmbiente')?.value || '').trim();
+      const dc = (document.getElementById('filtroDatacenter')?.value || '').trim();
+      const est = (document.getElementById('filtroEstado')?.value || '').trim();
+      const so = (document.getElementById('filtroSO')?.value || '').trim();
+      const mon = (document.getElementById('filtroMonitoreado')?.value || '').trim();
+      const campoFecha = document.getElementById('filtroCampoFecha')?.value || 'Creado';
+      const desdeStr = document.getElementById('filtroFechaDesde')?.value || '';
+      const hastaStr = document.getElementById('filtroFechaHasta')?.value || '';
+
+      const fDesde = desdeStr ? parsearFechaJS(desdeStr) : null;
+      const fHasta = hastaStr ? parsearFechaJS(hastaStr) : null;
+
+      const filas = document.querySelectorAll('#tab-detalle tbody tr');
+      let visibles = 0;
+
+      filas.forEach(fila => {
+        if (fila.querySelectorAll('td').length === 1) return;
+
+        const nVal = fila.querySelector('td[data-col="N°"]')?.textContent.trim() || '';
+        const rowData = INDICE_POR_N[nVal] || {};
+
+        const textoFila = fila.textContent.toLowerCase();
+        const matchTexto = terminos.length === 0 || terminos.some(term => textoFila.includes(term));
+        const matchAmb = !amb || String(rowData['AMBIENTE'] ?? '').trim() === amb;
+        const matchDc = !dc || String(rowData['DATACENTER'] ?? '').trim() === dc;
+        const matchEst = !est || String(rowData['ESTADO'] ?? '').trim() === est;
+        const matchSo = !so || String(rowData['SISTEMA OPERATIVO'] ?? '').trim() === so;
+        const matchMon = !mon || String(rowData['MONITOREADO'] ?? '').trim() === mon;
+
+        let matchFecha = true;
+        if (fDesde || fHasta) {
+          const fechaRow = parsearFechaJS(rowData[campoFecha]);
+          if (!fechaRow) {
+            matchFecha = false;
+          } else {
+            if (fDesde && fechaRow < fDesde) matchFecha = false;
+            if (fHasta && fechaRow > fHasta) matchFecha = false;
+          }
+        }
+
+        const visible = matchTexto && matchAmb && matchDc && matchEst && matchSo && matchMon && matchFecha;
+        fila.style.display = visible ? '' : 'none';
+        if (visible) visibles++;
+      });
+
+      const contador = document.getElementById('contadorFilas');
+      if (contador) contador.innerText = visibles;
+
+      actualizarEnlacesExportacion();
+    }
+
+    ['busquedaDinamica', 'filtroAmbiente', 'filtroDatacenter', 'filtroEstado', 'filtroSO',
+     'filtroMonitoreado', 'filtroCampoFecha', 'filtroFechaDesde', 'filtroFechaHasta'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) {
+        el.addEventListener('input', aplicarFiltrosDinamicos);
+        el.addEventListener('change', aplicarFiltrosDinamicos);
+      }
+    });
+
+    aplicarFiltrosDinamicos();
+
+    // Gráficos
+    const paleta = ['#2563eb', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#06b6d4', '#64748b', '#ec4899'];
+
+    new Chart(document.getElementById('chartEvolucion'), {
+      type: 'bar',
+      data: {
+        labels: EVOLUCION.labels,
+        datasets: [
+          {
+            label: 'Altas por mes',
+            data: EVOLUCION.values,
+            backgroundColor: '#3b82f6',
+            borderRadius: 6
+          },
+          {
+            label: 'Inventario acumulado',
+            data: EVOLUCION.acumulado,
+            type: 'line',
+            borderColor: '#0f172a',
+            backgroundColor: '#0f172a',
+            tension: 0.3
+          }
+        ]
+      },
+      options: { responsive: true, maintainAspectRatio: false }
+    });
+
+    new Chart(document.getElementById('chartAmbiente'), {
+      type: 'doughnut',
+      data: {
+        labels: STATS.ambiente.labels,
+        datasets: [{ data: STATS.ambiente.values, backgroundColor: paleta }]
+      },
+      options: { responsive: true, maintainAspectRatio: false }
+    });
+
+    new Chart(document.getElementById('chartDatacenter'), {
+      type: 'bar',
+      data: {
+        labels: STATS.datacenter.labels,
+        datasets: [{ label: 'Servidores', data: STATS.datacenter.values, backgroundColor: '#10b981', borderRadius: 6 }]
+      },
+      options: { responsive: true, maintainAspectRatio: false }
+    });
+
+    new Chart(document.getElementById('chartSO'), {
+      type: 'bar',
+      data: {
+        labels: STATS.so.labels,
+        datasets: [{ label: 'Cantidad', data: STATS.so.values, backgroundColor: '#6366f1', borderRadius: 6 }]
+      },
+      options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false }
+    });
+
+    new Chart(document.getElementById('chartEstado'), {
+      type: 'pie',
+      data: {
+        labels: STATS.estado.labels,
+        datasets: [{ data: STATS.estado.values, backgroundColor: paleta }]
+      },
+      options: { responsive: true, maintainAspectRatio: false }
+    });
+  </script>
+</body>
+</html>

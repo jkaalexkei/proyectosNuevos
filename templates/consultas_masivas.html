@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Consulta Masiva de Servidores</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css" rel="stylesheet">
+  <style>
+    :root {
+      --bg-body: #f1f5f9;
+      --sidebar-bg: #0f172a;
+      --accent: #2563eb;
+      --card-border: #e2e8f0;
+    }
+    body { background-color: var(--bg-body); font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; color: #1e293b; }
+    .topbar { background: var(--sidebar-bg); color: #fff; border-bottom: 1px solid #1e293b; }
+    .panel { background: #fff; border: 1px solid var(--card-border); border-radius: 12px; padding: 1.25rem; box-shadow: 0 1px 3px rgba(0,0,0,.04); }
+    .kpi-card { background: #fff; border: 1px solid var(--card-border); border-radius: 12px; padding: 1rem; box-shadow: 0 1px 3px rgba(0,0,0,.04); }
+    .kpi-label { font-size: .76rem; text-transform: uppercase; letter-spacing: .04em; color: #64748b; font-weight: 600; }
+    .kpi-val { font-size: 1.55rem; font-weight: 700; color: #0f172a; }
+    .table thead th { background-color: #f8fafc; color: #334155; font-size: .76rem; text-transform: uppercase; white-space: nowrap; }
+    .table tbody td { font-size: .84rem; vertical-align: middle; white-space: nowrap; }
+    .table-wrapper { max-height: 460px; overflow: auto; border: 1px solid var(--card-border); border-radius: 8px; }
+  </style>
+</head>
+<body>
+
+  <nav class="topbar py-3 px-4 mb-4">
+    <div class="container-fluid d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <div class="d-flex align-items-center gap-2">
+        <i class="bi bi-list-check fs-4 text-primary"></i>
+        <div>
+          <h5 class="mb-0 fw-bold">Consulta Masiva de Servidores</h5>
+          <small class="text-secondary">Verifica servidores, códigos de servicio o IPs administradas en <code>inventario.json</code></small>
+        </div>
+      </div>
+      <a href="{{ url_for('dashboard') }}" onclick="if (window.history.length > 1) { event.preventDefault(); window.history.back(); }" class="btn btn-outline-light btn-sm">
+        <i class="bi bi-arrow-left me-1"></i> Volver al Dashboard
+      </a>
+    </div>
+  </nav>
+
+  <div class="container-fluid px-4 pb-5">
+
+    <div class="row g-3 mb-4">
+      <div class="col-6 col-md-3">
+        <div class="kpi-card">
+          <div class="kpi-label">Consultados</div>
+          <div class="kpi-val" id="kpiConsultados">0</div>
+        </div>
+      </div>
+      <div class="col-6 col-md-3">
+        <div class="kpi-card">
+          <div class="kpi-label">Encontrados (Administrados)</div>
+          <div class="kpi-val text-success" id="kpiEncontrados">0</div>
+        </div>
+      </div>
+      <div class="col-6 col-md-3">
+        <div class="kpi-card">
+          <div class="kpi-label">No Encontrados</div>
+          <div class="kpi-val text-danger" id="kpiNoEncontrados">0</div>
+        </div>
+      </div>
+      <div class="col-6 col-md-3">
+        <div class="kpi-card">
+          <div class="kpi-label">Total en Inventario</div>
+          <div class="kpi-val">{{ total_global }}</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel mb-4">
+      <div class="row g-2 align-items-end mb-2">
+        <div class="col-md-8">
+          <label for="listaServidoresInput" class="form-label fw-bold small mb-1">
+            Ingresa o pega servidores, códigos de servicio o IPs separados por coma, punto y coma o salto de línea
+          </label>
+        </div>
+        <div class="col-md-4">
+          <label for="campoBusquedaMasiva" class="form-label fw-bold small mb-1">Criterio de búsqueda</label>
+          <select id="campoBusquedaMasiva" class="form-select form-select-sm">
+            <option value="AUTO" selected>Automático (SERVIDOR / CODIGO DE SERVICIO / IPs)</option>
+            <option value="SERVIDOR">Solo SERVIDOR</option>
+            <option value="CODIGO DE SERVICIO">Solo CODIGO DE SERVICIO</option>
+            <option value="IP">Solo IPs (IP GESTION / IP PRODUCCION / IP SERVICIO)</option>
+          </select>
+        </div>
+      </div>
+
+      <textarea id="listaServidoresInput" rows="3" class="form-control mb-3"
+                placeholder="Ejemplo: SRV-BOG-APP01, 172.16.10.22, COD-2001, SRV_NO_EXISTE"></textarea>
+
+      <div class="d-flex flex-wrap gap-2">
+        <button type="button" id="btnEjecutarConsulta" class="btn btn-primary btn-sm fw-semibold">
+          <i class="bi bi-search me-1"></i> Verificar
+        </button>
+        <button type="button" id="btnVerFaltantes" class="btn btn-warning btn-sm fw-semibold" disabled>
+          <i class="bi bi-exclamation-triangle me-1"></i> Ver No Encontrados (<span id="badgeFaltantes">0</span>)
+        </button>
+        <button type="button" id="btnLimpiarConsulta" class="btn btn-outline-secondary btn-sm">
+          Limpiar
+        </button>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h6 class="fw-bold mb-3">Registros Encontrados en el Inventario</h6>
+      <div class="table-wrapper">
+        <table class="table table-hover mb-0">
+          <thead>
+            <tr>
+              <th>SERVIDOR</th>
+              <th>CODIGO DE SERVICIO</th>
+              <th>AMBIENTE</th>
+              <th>DATACENTER</th>
+              <th>ESTADO</th>
+              <th>IP GESTION</th>
+              <th>IP PRODUCCION</th>
+              <th>IP SERVICIO</th>
+              <th>SISTEMA OPERATIVO</th>
+              <th>RESPONSABLE</th>
+            </tr>
+          </thead>
+          <tbody id="cuerpoEncontrados">
+            <tr>
+              <td colspan="10" class="text-center py-4 text-muted">
+                Ingresa una lista de servidores, códigos de servicio o IPs y haz clic en <strong>Verificar</strong>.
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- MODAL NO ENCONTRADOS -->
+  <div class="modal fade" id="modalNoEncontrados" tabindex="-1">
+    <div class="modal-dialog modal-md modal-dialog-centered">
+      <div class="modal-content">
+        <div class="modal-header bg-dark text-white">
+          <h5 class="modal-title fw-bold">
+            <i class="bi bi-exclamation-triangle-fill text-warning me-2"></i>
+            Elementos No Encontrados
+          </h5>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body">
+          <p class="small text-muted mb-2" id="resumenFaltantes"></p>
+          <ul class="list-group list-group-flush border rounded" id="listaFaltantesUl"></ul>
+        </div>
+        <div class="modal-footer justify-content-between">
+          <button type="button" class="btn btn-outline-primary btn-sm" id="btnCopiarFaltantes">
+            <i class="bi bi-clipboard me-1"></i> Copiar lista
+          </button>
+          <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cerrar</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+  <script>
+    const REGISTROS = {{ registros | tojson }};
+    const modalFaltantes = new bootstrap.Modal(document.getElementById('modalNoEncontrados'));
+    let faltantesActuales = [];
+
+    function normalizarTerminos(texto) {
+      const partes = String(texto || '')
+        .split(/[,;\n\r]+/)
+        .map(t => t.trim())
+        .filter(Boolean);
+
+      const vistos = new Set();
+      const unicos = [];
+      for (const p of partes) {
+        const key = p.toLowerCase();
+        if (!vistos.has(key)) {
+          vistos.add(key);
+          unicos.push(p);
+        }
+      }
+      return unicos;
+    }
+
+    function ejecutarConsulta() {
+      const texto = document.getElementById('listaServidoresInput').value;
+      const terminos = normalizarTerminos(texto);
+      const criterio = document.getElementById('campoBusquedaMasiva')?.value || 'AUTO';
+
+      const encontradosRows = [];
+      const encontradosKeys = new Set();
+      faltantesActuales = [];
+
+      terminos.forEach(term => {
+        const tLower = term.toLowerCase();
+
+        const matches = REGISTROS.filter(r => {
+          const servidor = String(r['SERVIDOR'] ?? '').trim().toLowerCase();
+          const codServicio = String(r['CODIGO DE SERVICIO'] ?? '').trim().toLowerCase();
+          const ipGestion = String(r['IP GESTION'] ?? '').trim().toLowerCase();
+          const ipProd = String(r['IP PRODUCCION'] ?? '').trim().toLowerCase();
+          const ipServ = String(r['IP SERVICIO'] ?? '').trim().toLowerCase();
+
+          if (criterio === 'SERVIDOR') {
+            return servidor === tLower;
+          }
+          if (criterio === 'CODIGO DE SERVICIO') {
+            return codServicio === tLower;
+          }
+          if (criterio === 'IP') {
+            return [ipGestion, ipProd, ipServ].includes(tLower);
+          }
+
+          return [servidor, codServicio, ipGestion, ipProd, ipServ].includes(tLower);
+        });
+
+        if (matches.length > 0) {
+          matches.forEach(m => {
+            const idKey = JSON.stringify(m);
+            if (!encontradosKeys.has(idKey)) {
+              encontradosKeys.add(idKey);
+              encontradosRows.push(m);
+            }
+          });
+        } else {
+          faltantesActuales.push(term);
+        }
+      });
+
+      document.getElementById('kpiConsultados').innerText = terminos.length;
+      document.getElementById('kpiEncontrados').innerText = encontradosRows.length;
+      document.getElementById('kpiNoEncontrados').innerText = faltantesActuales.length;
+      document.getElementById('badgeFaltantes').innerText = faltantesActuales.length;
+
+      const btnVerFaltantes = document.getElementById('btnVerFaltantes');
+      btnVerFaltantes.disabled = faltantesActuales.length === 0;
+
+      const tbody = document.getElementById('cuerpoEncontrados');
+      if (encontradosRows.length === 0) {
+        tbody.innerHTML = `
+          <tr>
+            <td colspan="10" class="text-center py-4 text-muted">
+              No se encontraron coincidencias en el inventario para la lista ingresada.
+            </td>
+          </tr>`;
+      } else {
+        tbody.innerHTML = encontradosRows.map(r => `
+          <tr>
+            <td><strong>${r['SERVIDOR'] ?? ''}</strong></td>
+            <td>${r['CODIGO DE SERVICIO'] ?? ''}</td>
+            <td>${r['AMBIENTE'] ?? ''}</td>
+            <td>${r['DATACENTER'] ?? ''}</td>
+            <td>${r['ESTADO'] ?? ''}</td>
+            <td>${r['IP GESTION'] ?? ''}</td>
+            <td>${r['IP PRODUCCION'] ?? ''}</td>
+            <td>${r['IP SERVICIO'] ?? ''}</td>
+            <td>${r['SISTEMA OPERATIVO'] ?? ''}</td>
+            <td>${r['RESPONSABLE'] ?? ''}</td>
+          </tr>
+        `).join('');
+      }
+
+      if (faltantesActuales.length > 0) {
+        abrirModalFaltantes(terminos.length, encontradosRows.length);
+      }
+    }
+
+    function abrirModalFaltantes(totalConsultados, totalEncontrados) {
+      document.getElementById('resumenFaltantes').innerText =
+        `Consultados: ${totalConsultados} | Encontrados: ${totalEncontrados} | No encontrados: ${faltantesActuales.length}`;
+      document.getElementById('listaFaltantesUl').innerHTML = faltantesActuales
+        .map(item => `<li class="list-group-item py-2 small fw-semibold">${item}</li>`)
+        .join('');
+      modalFaltantes.show();
+    }
+
+    document.getElementById('btnEjecutarConsulta').addEventListener('click', ejecutarConsulta);
+    document.getElementById('btnVerFaltantes').addEventListener('click', () => {
+      const totalConsultados = normalizarTerminos(document.getElementById('listaServidoresInput').value).length;
+      const totalEncontrados = Number(document.getElementById('kpiEncontrados').innerText) || 0;
+      abrirModalFaltantes(totalConsultados, totalEncontrados);
+    });
+
+    document.getElementById('btnLimpiarConsulta').addEventListener('click', () => {
+      document.getElementById('listaServidoresInput').value = '';
+      faltantesActuales = [];
+      document.getElementById('kpiConsultados').innerText = '0';
+      document.getElementById('kpiEncontrados').innerText = '0';
+      document.getElementById('kpiNoEncontrados').innerText = '0';
+      document.getElementById('badgeFaltantes').innerText = '0';
+      document.getElementById('btnVerFaltantes').disabled = true;
+      document.getElementById('cuerpoEncontrados').innerHTML = `
+        <tr>
+          <td colspan="10" class="text-center py-4 text-muted">
+            Ingresa una lista de servidores, códigos de servicio o IPs y haz clic en <strong>Verificar</strong>.
+          </td>
+        </tr>`;
+    });
+
+    document.getElementById('btnCopiarFaltantes').addEventListener('click', () => {
+      if (!faltantesActuales.length) return;
+      navigator.clipboard.writeText(faltantesActuales.join(', '));
+    });
+  </script>
+</body>
+</html>
